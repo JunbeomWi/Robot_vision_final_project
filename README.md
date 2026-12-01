@@ -1,5 +1,4 @@
-# Robot_vision_final_project
-Final project of Robot Vision class
+# Robot Vision Final Project
 
 ## Goal
 The goal of this project is to build a real-time digital twin that tracks the 6-DoF pose of an object with a single webcam and AprilTags, and to mirror its motion in ROS (RViz/Gazebo) in real time. We will also measure the accuracy of the estimated pose.
