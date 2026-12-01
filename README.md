@@ -14,3 +14,6 @@ We will calibrate the webcam and estimate tag's pose from its four detected corn
 
 ## Demo
 The demo will show the webcam and RViz/Gazebo side by side, with the virtual model following the real object as we move it by hand. We will also present the accuracy results.
+
+## Professor's feedback
+Clear, feasible three-person setup with a useful webcam-to-RViz demo and an accuracy component. AprilTag pose estimation is doable with standard libraries, **so clarify what your team will newly contribute beyond using the library and mirroring pose in ROS.** With three members, consider adding a few components such as **temporal pose filtering/jitter reduction, handling brief tag occlusion or reacquisition, and a measured comparison of raw versus filtered pose across known motions (position/orientation error and latency).** Keep scope to one tagged object and RViz first; make Gazebo or extra robustness features contingent on time. Specify tag/object geometry and keep the reference tag visible. Roles are clear, but Aryan should own logging and ground-truth evaluation. A side-by-side camera/visualization recording will show the result well.
