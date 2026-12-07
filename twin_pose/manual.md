@@ -75,3 +75,30 @@ All sizes are in meters (mm / 1000). Measure them on your own printout.
   - Print the tags at 100% scale (turn off "fit to page") and keep them flat.
   - Yellow number next to a tag = distance from the camera to that tag. 
     * x, y, z only show up when both tags are visible.
+
+## Filtering, logging and evaluation (Aryan)
+
+### pose_filter.py
+* position filters: EMA (moving average), One-Euro, none (shared by the ROS node and the evaluation)
+
+### ros2/pose_logger_node.py
+* subscribes to /object_pose, filters the position, publishes /object_pose_filtered (use this one for the twin in RViz)
+* logs every pose to CSV: Timestamp, Raw_X/Y/Z, Filtered_X/Y/Z, QX/QY/QZ/QW, Tracking_Status (same format as final_experiment_data)
+
+### 4. Run the logger (ROS 2 sourced, while object_pose_node.py publishes /object_pose)
+  python3 ros2/pose_logger_node.py --ros-args -p log_file:=../logs/01_stationary.csv
+* Default = the settings of our experiments: EMA alpha 0.3, about 10 Hz, "Lost" row after 2 s without a pose.
+* Without log_file, the log goes to logs/log_<date>_<time>.csv. An existing file is never overwritten (_1, _2 is added).
+* Ctrl+C stops it; every row is already saved.
+* Useful parameters (-p name:=value):
+    - filter:=one_euro  (beta:=30.0, min_cutoff_hz:=0.1)  less lag at the same smoothness
+    - reset_on_reacquire:=true  restart the filter when the tag comes back
+    - reacquire_skip:=1  ignore the first (often wrong) pose after the tag comes back
+    - rate_hz:=0.0  log every pose instead of 10 Hz
+    - alpha:=0.3, lost_timeout_s:=2.0, input_topic, output_topic
+
+### 5. Evaluate (from the project folder)
+  python3 evaluation/analyze.py
+* Reads final_experiment_data/ (01_stationary ... 05_response_delay + ground_truth.csv)
+* Writes evaluation/results/: results.md (tables), metrics.json, fig1-fig6 (png)
+* Other data folder: python3 evaluation/analyze.py --data <folder> --out <folder>
