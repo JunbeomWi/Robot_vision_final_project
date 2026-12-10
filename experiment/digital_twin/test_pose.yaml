@@ -1,0 +1,9 @@
+header:
+  frame_id: world
+pose:
+  position:
+    x: 2.0
+    y: 2.0
+    z: 0.072
+  orientation:
+    w: 1.0
