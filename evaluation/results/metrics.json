@@ -445,5 +445,178 @@
       "lag90_ms": 46.9269
     },
     "note": "parameters chosen on the same recordings they are evaluated on (small dataset)"
-  }
+  },
+  "orientation_filter": {
+    "raw_jitter_deg": 0.1735,
+    "raw_rpy_sd_deg": {
+      "roll": 0.1138,
+      "pitch": 0.0975,
+      "yaw": 0.0875
+    },
+    "raw_rot_err_deg": 3.5395,
+    "ema": [
+      {
+        "alpha": 0.1,
+        "jitter_deg": 0.0559,
+        "lag50_ms": 896.029,
+        "lag90_ms": 1088.7825,
+        "rot_err_deg": 3.5476
+      },
+      {
+        "alpha": 0.15,
+        "jitter_deg": 0.067,
+        "lag50_ms": 600.0435,
+        "lag90_ms": 577.2354,
+        "rot_err_deg": 3.6049
+      },
+      {
+        "alpha": 0.2,
+        "jitter_deg": 0.0768,
+        "lag50_ms": 428.9295,
+        "lag90_ms": 372.2349,
+        "rot_err_deg": 3.6004
+      },
+      {
+        "alpha": 0.3,
+        "jitter_deg": 0.0924,
+        "lag50_ms": 278.0925,
+        "lag90_ms": 202.6876,
+        "rot_err_deg": 3.5923
+      },
+      {
+        "alpha": 0.4,
+        "jitter_deg": 0.1049,
+        "lag50_ms": 209.2924,
+        "lag90_ms": 119.5883,
+        "rot_err_deg": 3.5982
+      },
+      {
+        "alpha": 0.5,
+        "jitter_deg": 0.1159,
+        "lag50_ms": 174.1112,
+        "lag90_ms": 77.1802,
+        "rot_err_deg": 3.583
+      },
+      {
+        "alpha": 0.6,
+        "jitter_deg": 0.1264,
+        "lag50_ms": 150.6686,
+        "lag90_ms": 50.8505,
+        "rot_err_deg": 3.562
+      },
+      {
+        "alpha": 0.8,
+        "jitter_deg": 0.1482,
+        "lag50_ms": 26.4646,
+        "lag90_ms": 17.7093,
+        "rot_err_deg": 3.5363
+      }
+    ],
+    "one_euro": [
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 0.5,
+        "jitter_deg": 0.0508,
+        "lag50_ms": 322.2983,
+        "lag90_ms": 240.466,
+        "rot_err_deg": 3.621
+      },
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 1.0,
+        "jitter_deg": 0.0534,
+        "lag50_ms": 241.0894,
+        "lag90_ms": 158.9469,
+        "rot_err_deg": 3.6073
+      },
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 2.0,
+        "jitter_deg": 0.0584,
+        "lag50_ms": 187.6896,
+        "lag90_ms": 113.5611,
+        "rot_err_deg": 3.5991
+      },
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 5.0,
+        "jitter_deg": 0.0698,
+        "lag50_ms": 147.9205,
+        "lag90_ms": 60.525,
+        "rot_err_deg": 3.6045
+      },
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 10.0,
+        "jitter_deg": 0.0821,
+        "lag50_ms": 133.3703,
+        "lag90_ms": 38.0342,
+        "rot_err_deg": 3.5826
+      },
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 20.0,
+        "jitter_deg": 0.097,
+        "lag50_ms": 107.3302,
+        "lag90_ms": 20.9698,
+        "rot_err_deg": 3.5471
+      },
+      {
+        "min_cutoff_hz": 0.1,
+        "beta": 40.0,
+        "jitter_deg": 0.1135,
+        "lag50_ms": 14.3693,
+        "lag90_ms": 10.9236,
+        "rot_err_deg": 3.5447
+      }
+    ],
+    "recommended_one_euro": {
+      "min_cutoff_hz": 0.1,
+      "beta": 10.0,
+      "jitter_deg": 0.0821,
+      "lag50_ms": 133.3703,
+      "lag90_ms": 38.0342,
+      "rot_err_deg": 3.5826
+    },
+    "lag_turns_deg": [
+      52.4,
+      -88.4
+    ],
+    "note": "offline only (orientation is not filtered live); lag from the big turns of the rotation run that do not overlap a tracking loss; parameters chosen on the evaluation data"
+  },
+  "accuracy_comparison": [
+    {
+      "filter": "Raw",
+      "setting": "\u2014",
+      "pos_jitter_mm": 1.3386,
+      "pos_lag50_ms": 0.0,
+      "trans_err_mm": 3.6672,
+      "fast_trans_err_mm": 6.6994,
+      "orient_jitter_deg": 0.1735,
+      "orient_lag50_ms": 0.0,
+      "rot_err_deg": 3.5395
+    },
+    {
+      "filter": "EMA",
+      "setting": "\u03b1 = 0.3 (logged position setting)",
+      "pos_jitter_mm": 0.711,
+      "pos_lag50_ms": 171.2643,
+      "trans_err_mm": 3.6678,
+      "fast_trans_err_mm": 6.7149,
+      "orient_jitter_deg": 0.0924,
+      "orient_lag50_ms": 278.0925,
+      "rot_err_deg": 3.5923
+    },
+    {
+      "filter": "One-Euro",
+      "setting": "pos \u03b2 = 30, orient \u03b2 = 10",
+      "pos_jitter_mm": 0.6802,
+      "pos_lag50_ms": 37.7632,
+      "trans_err_mm": 3.6675,
+      "fast_trans_err_mm": 6.7464,
+      "orient_jitter_deg": 0.0821,
+      "orient_lag50_ms": 133.3703,
+      "rot_err_deg": 3.5826
+    }
+  ]
 }

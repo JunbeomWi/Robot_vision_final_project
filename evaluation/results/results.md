@@ -14,6 +14,8 @@ Logged filter: EMA on position, α = 0.3 (offline re-run matches the log to 1.1e
 | Lag on fast moves, 50% / 90% point | 0 (reference) | 171 / 424 ms |
 | Pose available during occlusion run | 60% of the time | same |
 
+Orientation filtered offline with a slerp EMA (α = 0.3): RMS angle jitter 0.174° → 0.092°, 278 ms lag on turns. See the orientation and accuracy sections.
+
 ## Translation (0, +5, 0, −5, 0 cm)
 
 Motion axis in the world frame: [0.044, -0.999, -0.013] ("right" is +). Off-axis = drift perpendicular to it.
@@ -94,6 +96,45 @@ The notes say about 5 s per cover; the logs show longer gaps, so the measured va
 | One-Euro | min cutoff 0.1 Hz, β = 60 | 0.79 | 22 | 27 |
 
 One-Euro with β = 30 is as smooth as the logged EMA (0.68 vs 0.71 mm) but lags 38 ms instead of 171 ms at the 50% point (47 vs 424 ms at 90%). Parameters were picked on the same recordings, so treat this as indicative.
+
+## Orientation filtering (offline, same raw logs)
+
+Orientation is not filtered live. Here the logged quaternions are filtered offline with a slerp EMA and a slerp One-Euro filter (cutoff = 0.1 Hz + β × angular speed in rad/s). Jitter = RMS angle from the mean orientation on the stationary run; lag = median over the turns of the rotation run (+52°, -88°; the turn during the tracking loss is left out), measured on yaw; rotation error = mean |error| of the settled yaw over the 45°/45°/90°/0° stages.
+
+Raw: SD roll / pitch / yaw 0.114 / 0.097 / 0.088°.
+
+| Filter | Setting | Jitter RMS angle (°) | Lag 50% (ms) | Lag 90% (ms) | Rotation error (°) |
+|---|---|---|---|---|---|
+| Raw | — | 0.174 | 0 | 0 | 3.5 |
+| EMA (slerp) | α = 0.1 | 0.056 | 896 | 1089 | 3.5 |
+| EMA (slerp) | α = 0.15 | 0.067 | 600 | 577 | 3.6 |
+| EMA (slerp) | α = 0.2 | 0.077 | 429 | 372 | 3.6 |
+| EMA (slerp) | α = 0.3 | 0.092 | 278 | 203 | 3.6 |
+| EMA (slerp) | α = 0.4 | 0.105 | 209 | 120 | 3.6 |
+| EMA (slerp) | α = 0.5 | 0.116 | 174 | 77 | 3.6 |
+| EMA (slerp) | α = 0.6 | 0.126 | 151 | 51 | 3.6 |
+| EMA (slerp) | α = 0.8 | 0.148 | 26 | 18 | 3.5 |
+| One-Euro (slerp) | β = 0.5 | 0.051 | 322 | 240 | 3.6 |
+| One-Euro (slerp) | β = 1 | 0.053 | 241 | 159 | 3.6 |
+| One-Euro (slerp) | β = 2 | 0.058 | 188 | 114 | 3.6 |
+| One-Euro (slerp) | β = 5 | 0.070 | 148 | 61 | 3.6 |
+| One-Euro (slerp) | β = 10 (recommended) | 0.082 | 133 | 38 | 3.6 |
+| One-Euro (slerp) | β = 20 | 0.097 | 107 | 21 | 3.5 |
+| One-Euro (slerp) | β = 40 | 0.114 | 14 | 11 | 3.5 |
+
+The turns were slow hand rotations (seconds long), so these lags are not directly comparable with the fast position steps. One-Euro with β = 10 gives 0.082° jitter (EMA α = 0.3: 0.092°) with 133 ms instead of 278 ms lag at the 50% point. Raw orientation jitter is already small (0.17°), so orientation filtering mainly matters for a steadier display, not for accuracy.
+
+## Accuracy comparison per filter (offline, same raw logs)
+
+Each filter runs on the raw logs; accuracy uses the same plateau windows and ground truth as above (mean |error| over the non-start stages). Position and orientation lag are 50%-point medians.
+
+| Filter | Setting | Pos. jitter (mm) | Pos. lag (ms) | Translation error (mm) | Fast-move error (mm) | Orient. jitter (°) | Orient. lag (ms) | Rotation error (°) |
+|---|---|---|---|---|---|---|---|---|
+| Raw | — | 1.34 | 0 | 3.7 | 6.7 | 0.174 | 0 | 3.5 |
+| EMA | α = 0.3 (logged position setting) | 0.71 | 171 | 3.7 | 6.7 | 0.092 | 278 | 3.6 |
+| One-Euro | pos β = 30, orient β = 10 | 0.68 | 38 | 3.7 | 6.7 | 0.082 | 133 | 3.6 |
+
+The settled-pose errors barely change between filters: they are dominated by placement and scale (see caveats), not by noise. Filtering buys smoothness at the cost of lag, not accuracy.
 
 ## Caveats
 

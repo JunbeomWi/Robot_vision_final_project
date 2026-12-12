@@ -13,7 +13,8 @@ Conventions
   * Ground truth is relative to the starting pose, so every measurement is taken relative to
     the first stationary plateau of its run.
   * "Raw" = Raw_X/Y/Z, "filtered" = Filtered_X/Y/Z (EMA, alpha = 0.3, position only).
-    Orientation (QX..QW) is unfiltered.
+    Orientation (QX..QW) is unfiltered in the logs; sections 7-8 filter it offline (slerp EMA and
+    One-Euro, evaluation/offline_filters.py) and compare jitter, lag and accuracy for every filter.
 """
 import argparse
 import json
@@ -26,7 +27,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from offline_filters import ema, one_euro  # noqa: E402
+from offline_filters import ema, one_euro, quat_ema, quat_one_euro, quat_angle  # noqa: E402
 
 HERE = Path(__file__).parent
 ROOT = HERE.parent
@@ -75,6 +76,15 @@ def yaw_roll_pitch_deg(q):
     return yaw, roll, pitch
 
 
+def yaw_deg(Q):
+    """Unwrapped yaw (deg) of quaternions with NaN rows (NaN kept; unwrap over the valid rows)."""
+    out = np.full(len(Q), np.nan)
+    ok = ~np.isnan(Q).any(axis=1)
+    if ok.any():
+        out[ok] = yaw_roll_pitch_deg(Q[ok])[0]
+    return out
+
+
 def load(key):
     d = pd.read_csv(DATA / FILES[key])
     d["t"] = d.Timestamp - d.Timestamp.iloc[0]
@@ -84,6 +94,7 @@ def load(key):
 
 
 RAW, FILT = ["Raw_X", "Raw_Y", "Raw_Z"], ["Filtered_X", "Filtered_Y", "Filtered_Z"]
+QUAT = ["QX", "QY", "QZ", "QW"]
 D = {k: load(k) for k in FILES}
 GT = pd.read_csv(DATA / "ground_truth.csv")
 M = {}   # all metrics
@@ -180,6 +191,22 @@ def jitter(P):
     P = P[~np.isnan(P).any(axis=1)]
     dev = P - P.mean(axis=0)
     return dev.std(axis=0) * 1000, float(np.sqrt((dev ** 2).sum(axis=1).mean()) * 1000)
+
+
+def orient_jitter(Q):
+    """RMS angle (deg) of each orientation from the mean orientation, plus roll/pitch/yaw SD (deg)."""
+    Q = Q[~np.isnan(Q).any(axis=1)]
+    q_mean = np.linalg.eigh(Q.T @ Q)[1][:, -1]          # average rotation (Markley et al. 2007)
+    yaw, roll, pitch = yaw_roll_pitch_deg(Q)
+    return (float(np.degrees(np.sqrt(np.mean(quat_angle(Q, q_mean) ** 2)))),
+            dict(roll=float(roll.std()), pitch=float(pitch.std()), yaw=float(yaw.std())))
+
+
+def raw_quats(d):
+    """Logged quaternions with NaN where no pose was available (the logger holds them there)."""
+    Q = d[QUAT].values.astype(float)
+    Q[~d.valid.values] = np.nan
+    return Q
 
 
 # ================================================================ 0. sanity / logging
@@ -289,6 +316,7 @@ if len(plats) != len(gt):
     rot_note = f"found {len(plats)} plateaus, ground truth has {len(gt)} stages"
     plats = sorted(sorted(plats, key=lambda p: p[1] - p[0])[-len(gt):])
 yaw0 = plats[0][2]
+rot_plats = plats
 sign = 1.0 if (plats[int(np.argmax(np.abs(gt.Actual_Value)))][2] - yaw0) * gt.Actual_Value.abs().max() > 0 else -1.0
 rows = []
 for (a, b, yaw_med), (_, g) in zip(plats, gt.iterrows()):
@@ -421,6 +449,137 @@ ax.set_title("Jitter vs lag trade-off (all filters run offline on the same raw l
 ax.legend(loc="upper right", fontsize=9)
 save(fig, "fig6_filter_tradeoff.png")
 
+# ================================================================ 7. orientation filtering (offline)
+# The logs carry raw orientation only. Run slerp EMA / One-Euro on the logged quaternions:
+# jitter on the stationary run, lag and accuracy on the rotation run (yaw = the turned axis).
+dq_s, dq_r = D["stationary"], D["rotation"]
+Qs, Qr = raw_quats(dq_s), raw_quats(dq_r)
+yaw_r_raw = yaw_deg(Qr)
+rot_sign = 1.0 if M["rotation"]["stages"][2]["measured_deg"] * (rot_plats[2][2] - rot_plats[0][2]) > 0 else -1.0
+rot_gt = gt_values("Rotation").Actual_Value.values
+BIG_TURN_DEG = 10.0     # transitions smaller than this (45° -> 45°) have no meaningful 50%/90% point
+ROT_GAPS = [(o["start"], o["end"]) for o in M["rotation"]["dropouts"]]
+# turns used for lag: big, and not overlapping a tracking loss (that would measure recovery, not filtering)
+LAG_TURNS = [i for i, (p, q) in enumerate(zip(rot_plats[:-1], rot_plats[1:]))
+             if abs(q[2] - p[2]) > BIG_TURN_DEG and not any(g0 < q[0] + 3.0 and g1 > p[1] - 0.3 for g0, g1 in ROT_GAPS)]
+
+
+def plateau_level(t, x, a, b):
+    m = (t >= a) & (t <= b) & ~np.isnan(x)
+    return float(np.median(x[m]))
+
+
+def rotation_accuracy(yaw):
+    """Mean |yaw error| (deg) over the non-start stages, from the plateau medians of `yaw`."""
+    t = dq_r.t.values
+    lv = [plateau_level(t, yaw, a, b) for a, b, _ in rot_plats]
+    meas = [rot_sign * (v - lv[0]) for v in lv]
+    return float(np.mean(np.abs(np.array(meas[1:]) - rot_gt[1:]))), meas
+
+
+def evaluate_q(fn):
+    jit_deg = orient_jitter(fn(dq_s.t.values, Qs))[0]
+    t = dq_r.t.values
+    yaw_f = yaw_deg(fn(t, Qr))
+    lv = [(a, b, plateau_level(t, yaw_r_raw, a, b)) for a, b, _ in rot_plats]
+    lg = [x for i, x in enumerate(step_lags(t, yaw_r_raw, yaw_f, lv)) if i in LAG_TURNS]
+    return dict(jitter_deg=jit_deg, lag50_ms=float(np.nanmedian([x["lag50_ms"] for x in lg])),
+                lag90_ms=float(np.nanmedian([x["lag90_ms"] for x in lg])),
+                rot_err_deg=rotation_accuracy(yaw_f)[0]), yaw_f
+
+
+raw_jit_deg, raw_rpy_sd = orient_jitter(Qs)
+q_ema_rows = [dict(alpha=a, **evaluate_q(lambda t, Q, a=a: quat_ema(t, Q, a))[0]) for a in alphas]
+Q_OE_MIN_CUTOFF = 0.1
+q_betas = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 40.0]   # rad/s-based, so a different scale from position β
+q_oe_rows = [dict(min_cutoff_hz=Q_OE_MIN_CUTOFF, beta=b, **evaluate_q(lambda t, Q, b=b: quat_one_euro(t, Q, Q_OE_MIN_CUTOFF, b))[0])
+             for b in q_betas]
+q_target = next(r for r in q_ema_rows if r["alpha"] == LOGGED_ALPHA)
+q_ok = [r for r in q_oe_rows if r["jitter_deg"] <= q_target["jitter_deg"]]
+q_best = min(q_ok, key=lambda r: r["lag50_ms"]) if q_ok else min(q_oe_rows, key=lambda r: r["jitter_deg"])
+M["orientation_filter"] = dict(raw_jitter_deg=raw_jit_deg, raw_rpy_sd_deg=raw_rpy_sd,
+                               raw_rot_err_deg=rotation_accuracy(yaw_r_raw)[0],
+                               ema=q_ema_rows, one_euro=q_oe_rows, recommended_one_euro=q_best,
+                               lag_turns_deg=[round(rot_sign * (rot_plats[i + 1][2] - rot_plats[i][2]), 1) for i in LAG_TURNS],
+                               note="offline only (orientation is not filtered live); lag from the big turns of the "
+                                    "rotation run that do not overlap a tracking loss; parameters chosen on the evaluation data")
+
+# fig 7: traces (stationary jitter, rotation turn) + jitter/lag trade-off
+q_ema_fn = lambda t, Q: quat_ema(t, Q, LOGGED_ALPHA)
+q_oe_fn = lambda t, Q: quat_one_euro(t, Q, Q_OE_MIN_CUTOFF, q_best["beta"])
+fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), gridspec_kw=dict(width_ratios=[1, 1, 1.15]))
+ax = axes[0]
+ys_raw = yaw_deg(Qs)
+ys_mean = np.nanmean(ys_raw)
+ax.plot(dq_s.t, ys_raw - ys_mean, color=C_RAW, lw=1.1, label="Raw")
+ax.plot(dq_s.t, yaw_deg(q_ema_fn(dq_s.t.values, Qs)) - ys_mean, color=C_FILT, lw=1.8, label=f"EMA α = {LOGGED_ALPHA}")
+ax.plot(dq_s.t, yaw_deg(q_oe_fn(dq_s.t.values, Qs)) - ys_mean, color=C_ALT, lw=1.8, label=f"One-Euro β = {q_best['beta']:g}")
+ax.set(xlabel="Time (s)", ylabel="Yaw − mean (°)")
+ax.set_title("Stationary: yaw jitter")
+ax.legend(loc="lower left", fontsize=8, ncol=1)
+ax = axes[1]
+# zoom on the largest turn used for the lag numbers
+k = max(LAG_TURNS, key=lambda i: abs(rot_plats[i + 1][2] - rot_plats[i][2]))
+z0, z1 = rot_plats[k][1] - 1.5, rot_plats[k + 1][0] + 2.5
+m = ((dq_r.t >= z0) & (dq_r.t <= z1)).values
+y0 = rot_plats[0][2]
+ax.plot(dq_r.t[m], rot_sign * (yaw_r_raw[m] - y0), "-o", ms=2.5, color=C_RAW, lw=1.2, label="Raw")
+ax.plot(dq_r.t[m], rot_sign * (yaw_deg(q_ema_fn(dq_r.t.values, Qr))[m] - y0), color=C_FILT, lw=1.8, label=f"EMA α = {LOGGED_ALPHA}")
+ax.plot(dq_r.t[m], rot_sign * (yaw_deg(q_oe_fn(dq_r.t.values, Qr))[m] - y0), color=C_ALT, lw=1.8, label=f"One-Euro β = {q_best['beta']:g}")
+ax.set(xlabel="Time (s)", ylabel="Yaw relative to start (°)")
+ax.set_title("Rotation run: largest turn")
+ax = axes[2]
+e, o = pd.DataFrame(q_ema_rows), pd.DataFrame(q_oe_rows)
+ax.plot(e.lag50_ms, e.jitter_deg, "-o", color=C_FILT, ms=5, lw=2, label="EMA (α sweep)")
+ax.plot(o.lag50_ms, o.jitter_deg, "-s", color=C_ALT, ms=5, lw=2, label="One-Euro (β sweep)")
+ax.plot([0], [raw_jit_deg], "D", color=C_RAW, ms=8, label="Raw (logged)")
+for _, r in e.iterrows():
+    ax.annotate(f"α={r.alpha:g}", (r.lag50_ms, r.jitter_deg), xytext=(4, 3), textcoords="offset points", fontsize=7.5, color=INK2)
+for _, r in o.iterrows():
+    if r.beta in (q_betas[0], q_best["beta"], q_betas[-1]):
+        ax.annotate(f"β={r.beta:g}", (r.lag50_ms, r.jitter_deg), xytext=(5, -10), textcoords="offset points", fontsize=7.5, color=INK2)
+ax.set(xlabel="Lag on turns, 50% point (ms)", ylabel="Stationary jitter, RMS angle (°)", xlim=(-15, None), ylim=(0, None))
+ax.set_title("Orientation: jitter vs lag")
+ax.legend(loc="upper right", fontsize=8)
+fig.tight_layout()
+save(fig, "fig7_orientation_filter.png")
+
+
+# ================================================================ 8. accuracy comparison per filter
+# Run each candidate filter on the raw logs and measure, with the same plateau windows as above,
+# how far the settled readings are from ground truth. Holds are long (~10 s), so a filter only costs
+# accuracy if it is still settling inside the plateau window.
+def translation_accuracy(key, sig, fn):
+    d = D[key]
+    u_ = np.array(M[key]["axis_world"])
+    s_ = fn(d.t.values, d[RAW].values) @ u_
+    t = d.t.values
+    lv = [plateau_level(t, s_, a, b) for a, b, _ in sig[3]]
+    meas = 100 * (np.array(lv) - lv[0])
+    act = np.array([r["actual_cm"] for r in M[key]["stages"]])
+    return float(np.mean(np.abs(10 * (meas[1:] - act[1:]))))
+
+
+ident = lambda t, P: P
+CANDIDATES = [
+    ("Raw", "—", ident, ident),
+    ("EMA", f"α = {LOGGED_ALPHA} (logged position setting)", lambda t, P: ema(t, P, LOGGED_ALPHA), q_ema_fn),
+    ("One-Euro", f"pos β = {best_beta:g}, orient β = {q_best['beta']:g}",
+     lambda t, P: one_euro(t, P, OE_MIN_CUTOFF, best_beta), q_oe_fn),
+]
+cmp_rows = []
+for name, setting, pf, qf in CANDIDATES:
+    pos_ev = evaluate(pf) if pf is not ident else (raw_j, 0.0, 0.0)
+    q_ev = evaluate_q(qf)[0] if qf is not ident else dict(jitter_deg=raw_jit_deg, lag50_ms=0.0, lag90_ms=0.0,
+                                                          rot_err_deg=M["orientation_filter"]["raw_rot_err_deg"])
+    cmp_rows.append(dict(filter=name, setting=setting, pos_jitter_mm=pos_ev[0], pos_lag50_ms=pos_ev[1],
+                         trans_err_mm=translation_accuracy("translation", tr_sig, pf),
+                         fast_trans_err_mm=translation_accuracy("response_delay", rd_sig, pf),
+                         orient_jitter_deg=q_ev["jitter_deg"], orient_lag50_ms=q_ev["lag50_ms"],
+                         rot_err_deg=q_ev["rot_err_deg"]))
+M["accuracy_comparison"] = cmp_rows
+
+
 # ================================================================ results.md
 tr, rd, ro = M["translation"], M["response_delay"], M["rotation"]
 ms = lambda x: "not reached" if np.isnan(x) else f"{x:.0f}"
@@ -439,6 +598,8 @@ w(f"| Translation error, mean abs (5 cm moves) | {tr['mean_abs_error_mm']:.1f} m
 w(f"| Rotation error, mean abs (45° / 90° turns) | {ro['mean_abs_error_deg']:.1f}° | (not filtered) |")
 w(f"| Lag on fast moves, 50% / 90% point | 0 (reference) | {M['filter_lag']['lag50_ms_median']:.0f} / {M['filter_lag']['lag90_ms_median']:.0f} ms |")
 w(f"| Pose available during occlusion run | {M['occlusion']['availability_pct']:.0f}% of the time | same |\n")
+w(f"Orientation filtered offline with a slerp EMA (α = {LOGGED_ALPHA}): RMS angle jitter {raw_jit_deg:.3f}° → "
+  f"{q_target['jitter_deg']:.3f}°, {q_target['lag50_ms']:.0f} ms lag on turns. See the orientation and accuracy sections.\n")
 
 w("## Translation (0, +5, 0, −5, 0 cm)\n")
 w(f"Motion axis in the world frame: {tr['axis_world']} (\"right\" is +). Off-axis = drift perpendicular to it.\n")
@@ -488,6 +649,35 @@ w(f"\nOne-Euro with β = {best_beta:g} is as smooth as the logged EMA ({best['ji
   f"but lags {best['lag50_ms']:.0f} ms instead of {target['lag50_ms']:.0f} ms at the 50% point "
   f"({best['lag90_ms']:.0f} vs {target['lag90_ms']:.0f} ms at 90%). "
   "Parameters were picked on the same recordings, so treat this as indicative.\n")
+
+w("## Orientation filtering (offline, same raw logs)\n")
+w(f"Orientation is not filtered live. Here the logged quaternions are filtered offline with a slerp EMA and a slerp "
+  f"One-Euro filter (cutoff = {Q_OE_MIN_CUTOFF:g} Hz + β × angular speed in rad/s). Jitter = RMS angle from the mean orientation "
+  f"on the stationary run; lag = median over the turns of the rotation run "
+  f"({', '.join(f'{x:+.0f}°' for x in M['orientation_filter']['lag_turns_deg'])}; the turn during the tracking loss is left out), "
+  f"measured on yaw; rotation error = mean |error| of "
+  f"the settled yaw over the 45°/45°/90°/0° stages.\n")
+w(f"Raw: SD roll / pitch / yaw {raw_rpy_sd['roll']:.3f} / {raw_rpy_sd['pitch']:.3f} / {raw_rpy_sd['yaw']:.3f}°.\n")
+w("| Filter | Setting | Jitter RMS angle (°) | Lag 50% (ms) | Lag 90% (ms) | Rotation error (°) |\n|---|---|---|---|---|---|")
+w(f"| Raw | — | {raw_jit_deg:.3f} | 0 | 0 | {M['orientation_filter']['raw_rot_err_deg']:.1f} |")
+for r in q_ema_rows:
+    w(f"| EMA (slerp) | α = {r['alpha']:g} | {r['jitter_deg']:.3f} | {ms(r['lag50_ms'])} | {ms(r['lag90_ms'])} | {r['rot_err_deg']:.1f} |")
+for r in q_oe_rows:
+    w(f"| One-Euro (slerp) | β = {r['beta']:g}{' (recommended)' if r['beta'] == q_best['beta'] else ''} | {r['jitter_deg']:.3f} | {ms(r['lag50_ms'])} | {ms(r['lag90_ms'])} | {r['rot_err_deg']:.1f} |")
+w(f"\nThe turns were slow hand rotations (seconds long), so these lags are not directly comparable with the fast position steps. "
+  f"One-Euro with β = {q_best['beta']:g} gives {q_best['jitter_deg']:.3f}° jitter (EMA α = {LOGGED_ALPHA}: {q_target['jitter_deg']:.3f}°) "
+  f"with {q_best['lag50_ms']:.0f} ms instead of {q_target['lag50_ms']:.0f} ms lag at the 50% point. Raw orientation jitter is already "
+  f"small ({raw_jit_deg:.2f}°), so orientation filtering mainly matters for a steadier display, not for accuracy.\n")
+
+w("## Accuracy comparison per filter (offline, same raw logs)\n")
+w("Each filter runs on the raw logs; accuracy uses the same plateau windows and ground truth as above "
+  "(mean |error| over the non-start stages). Position and orientation lag are 50%-point medians.\n")
+w("| Filter | Setting | Pos. jitter (mm) | Pos. lag (ms) | Translation error (mm) | Fast-move error (mm) | Orient. jitter (°) | Orient. lag (ms) | Rotation error (°) |\n|---|---|---|---|---|---|---|---|---|")
+for r in cmp_rows:
+    w(f"| {r['filter']} | {r['setting']} | {r['pos_jitter_mm']:.2f} | {ms(r['pos_lag50_ms'])} | {r['trans_err_mm']:.1f} | "
+      f"{r['fast_trans_err_mm']:.1f} | {r['orient_jitter_deg']:.3f} | {ms(r['orient_lag50_ms'])} | {r['rot_err_deg']:.1f} |")
+w("\nThe settled-pose errors barely change between filters: they are dominated by placement and scale "
+  "(see caveats), not by noise. Filtering buys smoothness at the cost of lag, not accuracy.\n")
 
 w("## Caveats\n")
 w(f"- Ground truth was set by hand; return-to-start positions differ by up to {max(tr['return_to_start_spread_mm'], rd['return_to_start_spread_mm']):.0f} mm, which bounds the achievable accuracy check.")
