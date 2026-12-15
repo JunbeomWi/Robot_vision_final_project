@@ -1,0 +1,24 @@
+DIGITAL TWIN - EXPERIMENT NOTES
+Experiment 1: Stationary (Control Experiment)
+The box remained stationary for the entire experiment roughly 30 secs.
+Experiment 2: Translation
+Movement sequence: 0, +5, 0, -5, 0 cm
+Experiment 3: Rotation
+Rotation sequence: 0, 45, 90, 0 deg
+Experiment 4: Occlusion
+April Tag 1 was covered twice for appoxiamtely 5 sec each while April Tag 0 (world) remained visisble. Two
+Lost events were recorded.
+Experiment 5: Response Delay
+The box was moved quickly 5cm to the right then back to the starting position then 5cm to the left then
+back to the starting position again.
+GENERAL NOTES
+The holding durations in between were approxiamely 10 sec (for the most part but not always).
+Position measurements are in meters.
+Orientation is recorded as quaternions.
+Position smoothing uses alpha = 0.3.
+Orientation is not filtered.
+Tracking loss is flagged after approximately 2 seconds.
+CSV timestamps represent subscriber-side recording time.
+Response delay measures filtering delay, not full system latency.
+Ground truth values are relative to the starting pose.
+Exact movement and occlusion timestamps were not recorded.
